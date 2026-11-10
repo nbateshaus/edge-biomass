@@ -437,7 +437,7 @@ rcl <- tribble(
   31, 3,   # barren -> herbaceous (judgment call)
   41, 4, 42, 4, 43, 4,                # forest
   52, 3, 71, 3, 81, 3, 82, 3,         # shrub, grass, pasture, crops
-  90, 1,   # woody wetlands -> water (judgment call)
+  90, 4,   # woody wetlands -> forest (judgment call)
   95, 1    # emergent herbaceous wetlands -> water (judgment call)
 ) |> as.matrix()
 
@@ -574,18 +574,20 @@ p_legend <- ggplot(legend_df, aes(x, y, fill = fill)) +
   # Row labels: right-aligned, `gap_x` left of the first tile column
   geom_text(data = row_lab,
             aes(x = 0.54 - gap_x, y = y, label = class),
-            inherit.aes = FALSE, hjust = 1, size = 9) +
+            inherit.aes = FALSE, hjust = 1, size = 2.7) +
   # Column labels: centered below each column
   geom_text(data = col_lab,
             aes(x = x, y = 0.6 - gap_y, label = bin),
-            inherit.aes = FALSE, vjust = 1, size = 9) +
+            inherit.aes = FALSE, vjust = 1, size = 2.7) +
   scale_fill_identity() +
-  coord_fixed(ratio = ratio, xlim = c(0, NA),
+  # Include the row-label width in the panel instead of reserving a wide margin.
+  coord_fixed(ratio = ratio, xlim = c(-0.86, 3.46), ylim = c(0, 4.45),
               expand = FALSE, clip = "off") +
   theme_void() +
   theme(
-    panel.background = element_rect(color = "white"),
-    plot.margin = margin(4, 8, 18, 100)   # top, right, bottom, left (pt)
+    panel.background = element_rect(fill = "white", color = NA),
+    plot.background = element_rect(fill = "white", color = NA),
+    plot.margin = margin(4, 4, 4, 4)
   )
 
 p_legend
@@ -605,9 +607,7 @@ p_cat <- ggplot() +
     breaks = lv$class_age,
     drop = FALSE,
     na.value = "transparent",
-    guide = guide_legend(ncol = 3, byrow = TRUE,
-                         keywidth = unit(1.2, "lines"),
-                         keyheight = unit(0.9, "lines"))
+    guide = "none"
   ) +
   geom_spatvector(data = domain, fill = NA, color = "black", linewidth = 0.4) +
   annotation_scale(
@@ -634,28 +634,30 @@ p_cat <- ggplot() +
     ylim = c(45.5, 45.55)
   ) +
 #  labs(title = "Years in current land-cover class, Treehaven (detail)") +
-  theme_minimal() +
-  theme(
-#    axis.text.x = element_text(angle = -30, hjust = 0, vjust = 1),
-    legend.position = "bottom",
-    legend.text = element_text(size = 8)
-  )
+  theme_minimal()
 p_cat
 ```
 
 ## Combine Raster + Legend
 
-```{r final_cat, eval = FALSE}
-p_map <- p_cat + theme(legend.position = "none")
-
-final_cat <- plot_grid(p_map, p_legend, ncol = 1, rel_heights = c(1, 0.25))
+```{r final_cat}
+# Inset positions are fractions of the map panel (left, bottom, right, top).
+final_cat <- p_cat +
+  inset_element(
+    p_legend,
+    left = 0.0,
+    bottom = -0.04,
+    right = 0.363,
+    top = 0.3725,
+    align_to = "panel"
+  )
 
 final_cat
 ```
 
 ```{r save final_cat, eval = FALSE}
 
-ggsave("years_in_class_categorical.png", p_cat + theme(legend.position = "none"),
-       width = 8, height = 8, dpi = 300, bg = "white")
+ggsave("years_in_class_categorical.png", final_cat,
+       width = 6, height = 7/2, units = "in", dpi = 300)
 
 ```
