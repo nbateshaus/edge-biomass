@@ -523,7 +523,7 @@ writeRaster(years_in_class, "data/processed/years_in_class.tif", overwrite = TRU
 
 ## Build the raster
 
-```{r}
+```{r cat_r}
 cls_lab <- c("Water", "Built", "Herbaceous", "Forest")
 bin_lab <- c("<20 yr", "20–40 yr", "40+ yr")
 
@@ -554,7 +554,7 @@ cat_cols <- c(
 ) |> set_names(lv$class_age)
 ```
 
-```{r}
+```{r p_legend}
 gap_x <- 0.10   # row labels to first tile column (x-units)
 gap_y <- 0.25   # tile bottom to column labels (y-units)
 ratio <- 0.5   # y-unit length / x-unit length; smaller = wider, flatter tiles
@@ -591,12 +591,12 @@ p_legend <- ggplot(legend_df, aes(x, y, fill = fill)) +
 p_legend
 ```
 
-```{r, eval = FALSE}
+```{r save p_legend, eval = FALSE}
 ggsave("years_in_class_categorical_legend.png", p_legend,
        width = 8, height = 6)
 ```
 
-```{r}
+```{r p_cat}
 p_cat <- ggplot() +
   geom_spatraster(data = cat_r, aes(fill = class_age), maxcell = Inf) +
   scale_fill_manual(
@@ -643,9 +643,9 @@ p_cat <- ggplot() +
 p_cat
 ```
 
-Combine
+## Combine Raster + Legend
 
-```{r, eval = FALSE}
+```{r final_cat, eval = FALSE}
 p_map <- p_cat + theme(legend.position = "none")
 
 final_cat <- plot_grid(p_map, p_legend, ncol = 1, rel_heights = c(1, 0.25))
@@ -653,7 +653,7 @@ final_cat <- plot_grid(p_map, p_legend, ncol = 1, rel_heights = c(1, 0.25))
 final_cat
 ```
 
-```{r, eval = FALSE}
+```{r save final_cat, eval = FALSE}
 
 ggsave("years_in_class_categorical.png", p_cat + theme(legend.position = "none"),
        width = 8, height = 8, dpi = 300, bg = "white")
