@@ -139,6 +139,34 @@ fsr9_countries_map <- map_data("world", c("canada", "mexico"))
 fsr9_xlim <- c(-96, -68)
 fsr9_ylim <- c(36.5, 49)
 
+neon_aop_labels <- neon_aops |>
+  terra::centroids() |>
+  terra::intersect(fsr9_states_vect) |>
+  as.data.frame(geom = "XY") |>
+  mutate(
+    label = case_when(
+      flightbxID == "D05_CHEQ_R2_P1_v2" ~ "STEI (CHEQ)",
+      flightbxID == "D05_STEI_TREE_R1_P1_v2" ~ "STEI (TREE)",
+      TRUE ~ siteID
+    ),
+    label_x = case_when(
+      flightbxID == "D05_UNDE_C1_P1_v1" ~ -88.5,
+      flightbxID == "D05_CHEQ_R2_P1_v2" ~ -90.9,
+      flightbxID == "D05_STEI_TREE_R1_P1_v2" ~ -88.8,
+      TRUE ~ x - 0.5
+    ),
+    label_y = case_when(
+      flightbxID == "D05_UNDE_C1_P1_v1" ~ 46.6,
+      flightbxID == "D05_CHEQ_R2_P1_v2" ~ 45.85,
+      flightbxID == "D05_STEI_TREE_R1_P1_v2" ~ 45.2,
+      TRUE ~ y
+    ),
+    label_hjust = if_else(
+      flightbxID %in% c("D05_UNDE_C1_P1_v1", "D05_STEI_TREE_R1_P1_v2"),
+      0, 1
+    )
+  )
+
 ggplot() +
   # A Big Blue Square for water, visible through the gaps in the map
   geom_rect(
@@ -190,18 +218,26 @@ ggplot() +
     size = 6
   ) +
   
-  # NEON AOP labels
-  geom_text(
-    data = neon_aops |>
-      terra::centroids() |>
-      terra::intersect(fsr9_states_vect) |>
-      as.data.frame(geom="XY"),
-    mapping = aes(x, y, label = siteID),
+  # Leader lines for the three crowded Wisconsin labels
+  geom_segment(
+    data = neon_aop_labels |>
+      filter(flightbxID %in% c(
+        "D05_UNDE_C1_P1_v1", "D05_CHEQ_R2_P1_v2",
+        "D05_STEI_TREE_R1_P1_v2"
+      )),
+    mapping = aes(x = x, y = y, xend = label_x, yend = label_y),
+    color = "black",
+    linewidth = 0.3
+  ) +
+  geom_label(
+    data = neon_aop_labels,
+    mapping = aes(x = label_x, y = label_y, label = label, hjust = label_hjust),
     fill = "white",
-    nudge_x = -0.5,
+    color = "black",
+    label.padding = unit(0.12, "lines"),
+    linewidth = 0.15,
     size = 3,
-    hjust = 1,
-    check_overlap = TRUE
+    show.legend = FALSE
   ) +
   
   # A point outside the drawn area to show the color of the study
@@ -265,8 +301,8 @@ ggplot() +
   ylab(NULL)
 ```
 
-```{r, eval = FALSE}
-ggsave("usfs_r9_forestgeo_neon.png")
+```{r save study_area, eval = FALSE}
+ggsave("usfs_r9_forestgeo_neon.png", width = 6, height = 7/2, units = "in", dpi = 300)
 ```
 
 # Number of 10x10 plots
@@ -345,232 +381,32 @@ neon_aops_with_dimensions |>
 
 ```
 
-## Map Tiles
-
-```{r}
-# Download tiles
-if (file.exists("data/processed/basemap.tif")) {
-  basemap <- terra::rast("data/processed/basemap.tif")
-} else {
-  basemap_area <- terra::ext(
-    neon_aop_harv_xlim["xmin"],
-    neon_aop_harv_xlim["xmax"],
-    neon_aop_harv_ylim["ymin"],
-    neon_aop_harv_ylim["ymax"]
-  ) |>
-    terra::vect(crs = crs("epsg:4326"))
-  
-  neon_aop_web <- basemap_area |>
-    terra::project(crs("epsg:3857")) |> # use webmercator
-    st_as_sf()
-  
-  basemap <- maptiles::get_tiles(
-    neon_aop_web,
-    provider = "OpenStreetMap",
-    zoom = 13, # 4.5km / tile
-    crop = TRUE
-  )
-}
-
-if (file.exists("data/processed/basemap_detail.tif")) {
-  basemap_detail <- terra::rast("data/processed/basemap_detail.tif")
-} else {
-  detail_area_web <- detail_area |>
-    terra::project(crs("epsg:3857")) |> # use webmercator
-    st_as_sf()
-
-  basemap_detail <- maptiles::get_tiles(
-    detail_area_web,
-    provider = "OpenStreetMap",
-    zoom = 15, # 1.1km / tile
-    crop =TRUE
-  )
-}
-```
-
-Or, use this if you want a World Imagery basemap
-
-```{r, eval = FALSE}
-# Download tiles
-if (file.exists("data/processed/basemap_img.tif")) {
-  basemap <- terra::rast("data/processed/basemap_img.tif")
-} else {
-  basemap_area <- terra::ext(
-    neon_aop_harv_xlim["xmin"],
-    neon_aop_harv_xlim["xmax"],
-    neon_aop_harv_ylim["ymin"],
-    neon_aop_harv_ylim["ymax"]
-  ) |>
-    terra::vect(crs = crs("epsg:4326"))
-  
-  neon_aop_web <- basemap_area |>
-    terra::project(crs("epsg:3857")) |> # use webmercator
-    st_as_sf()
-  
-  basemap <- maptiles::get_tiles(
-    neon_aop_web,
-    provider = "Esri.WorldImagery",
-    zoom = 13, # 4.5km / tile
-    crop = TRUE
-  )
-}
-
-if (file.exists("data/processed/basemap_detail_img.tif")) {
-  basemap_detail <- terra::rast("data/processed/basemap_detail_img.tif")
-} else {
-  detail_area_web <- detail_area |>
-    terra::project(crs("epsg:3857")) |> # use webmercator
-    st_as_sf()
-
-  basemap_detail <- maptiles::get_tiles(
-    detail_area_web,
-    provider = "Esri.WorldImagery",
-    zoom = 15, # 1.1km / tile
-    crop =TRUE
-  )
-}
-```
-
-```{r}
-# Plot
-ggplot() +
-  geom_spatraster_rgb(data = basemap) +
-  the_rest_of_the_map +
-  ggtitle("Study Area") +
-  ggplot() +
-  geom_spatraster_rgb(data = basemap_detail) +
-  the_rest_of_the_map +
-  coord_sf(crs = crs("epsg:4326"), xlim = detail_xlim, ylim = detail_ylim) +
-  ggtitle("Detail Area") +
-  plot_layout(guides = "collect")
-```
-
-## NLCD
-
-The NLCD available from the MRLC viewer is much higher resolution than
-the NLCD available from EarthExplorer.
-
-* MRLC Viewer: https://www.mrlc.gov/viewer/
-* Earth Explorer: https://earthexplorer.usgs.gov
-
-MRLC generates a zipfile with the UUIDs both in the name of the
-zipfile and in the names of the files contained therein. The UUID
-is the identity of the job used to create the file.
-
-Nik's Downloads:
-
-HARV:
-
-* bddf54a4-322c-40a1-bf88-b050f871fad8: 2024
-* c1a704ee-7eb3-47cc-ba90-39e87f9ee635: 1985 - 2024
-
-STEI:
-
-* aef5f691-4754-419b-8df9-96e7f8f7f3c6: 1985 - 2025
-
-TREE:
-
-* eef23dc0-16fe-49b7-90ec-c88e393396a4: 1985 - 2025
-
-```{r}
-nlcd_uuid <- "c1a704ee-7eb3-47cc-ba90-39e87f9ee635"
-nlcd_year <- 2024
-
-nlcd <- terra::rast(
-  file.path(
-    "/vsizip",
-    "data/raw",
-    paste0("NLCD_", nlcd_uuid, ".zip"),
-    paste0("Annual_NLCD_LndCov_", nlcd_year, "_CU_C1V1_", nlcd_uuid, ".tiff")
-  )
-)
-```
-
-```{r}
-ggplot() +
-  geom_spatraster(data = nlcd, use_coltab = TRUE) +
-  the_rest_of_the_map +
-  ggtitle("NLCD Land Cover Class") +
-  labs(fill = "NLCD Land Cover Class")
-```
-
-# Simplified Landcover Classes
-
-## Four Classes
-
-We're interested in forest adjacent to impervious and herbaceous
-surface. Collapse things down to those three, plus water. There
-is no need for "Other".
-
-```{r}
-four_classes <- tribble(
-  ~ID, ~category,
-  1, "Water",
-  2, "Built",
-  3, "Herbaceous",
-  4, "Forest"
-)
-```
-
-## NLCD to Four Classes
-
-Reduce NLCD to Four classes:
-- Forest (Deciduous, Evergreen, Mixed)
-- Built (Low / Medium / High Intensity/ Open Space)
-- Herbaceous (Barren Land; Shrub/Scrub; Grassland/Herbaceous; Pasture/Hay; Cultivated Crops)
-- Water (Open Water, Woody Wetlands, Emergent Woody Wetlands)
-
-```{r}
-nlcd_class_mapping <- tribble(
-  ~is, ~becomes,
-  "Open Water", "Water",
-  "Developed, Open Space", "Built",
-  "Developed, Low Intensity", "Built",
-  "Developed, Medium Intensity", "Built",
-  "Developed, High Intensity", "Built",
-  "Barren Land", "Herbaceous",
-  "Deciduous Forest", "Forest",
-  "Evergreen Forest", "Forest",
-  "Mixed Forest", "Forest",
-  "Shrub/Scrub", "Herbaceous",
-  "Grassland/Herbaceous", "Herbaceous",
-  "Pasture/Hay", "Herbaceous",
-  "Cultivated Crops", "Herbaceous",
-  "Woody Wetlands", "Water",
-  "Emergent Herbaceous Wetlands", "Water"
-) |>
-  left_join(levels(nlcd)[[1]], by = join_by(is == `NLCD Land Cover Class`)) |>
-  left_join(adj_classes, by = join_by(becomes == category)) |>
-  select(is = `Pixel Value`, becomes = `ID`)
-
-nlcd_four_classes <- nlcd |>
-  terra::classify(nlcd_class_mapping)
-levels(nlcd_adj_classes) <- adj_classes
-```
-
 # Edge Age
 
-## STEI & TREE
+## CHEQ & TREE
 
-These are actually both TREE; the western one is TREE P1, and the
-eastern one is TREE P2. I've been thinking of P1 as STEI and
+These are actually both TREE; the western one is TREE P1/CHEQ, and the
+eastern one is TREE P2. I've been thinking of P1 as CHEQ and
 P2 as TREE, so i'm'a continue with that.
 
-```{r}
-# STEI is the western one, 
-stei_aop <- neon_aops_all |> filter(flightbxID == "D05_STEI_TREE_R1_P1_v2")
-stei_uuid <- "aef5f691-4754-419b-8df9-96e7f8f7f3c6"
-stei_nlcd <- terra::rast(
+```{r cheq_aop}
+# CHEQ is the western one, 
+cheq_aop <- neon_aops_all |> filter(flightbxID == "D05_STEI_TREE_R1_P1_v2")
+cheq_uuid <- "aef5f691-4754-419b-8df9-96e7f8f7f3c6"
+cheq_nlcd <- terra::rast(
   sapply(1985:2025, \(nlcd_year) {
     file.path(
       "/vsizip",
       "data/raw",
-      paste0("NLCD_", stei_uuid, ".zip"),
-      paste0("Annual_NLCD_LndCov_", nlcd_year, "_CU_C1V2_", stei_uuid, ".tiff")
+      paste0("NLCD_", cheq_uuid, ".zip"),
+      paste0("Annual_NLCD_LndCov_", nlcd_year, "_CU_C1V2_", cheq_uuid, ".tiff")
     )
   })
 )
+```
 
+
+```{r tree_aop}
 # TREE is the eastern one
 tree_aop <- neon_aops_all |> filter(flightbxID == "D05_STEI_TREE_R1_P2_v2")
 tree_uuid <- "eef23dc0-16fe-49b7-90ec-c88e393396a4"
@@ -588,19 +424,21 @@ tree_nlcd <- terra::rast(
 
 ## Reclassify NLCD
 
-```{r}
+
+
+```{r years_in_class}
 # ---- Class definitions --------------------------------------------------
-# 1 = water, 2 = built, 3 = vegetated, 4 = forest
+# 1 = water, 2 = built, 3 = herbaceous, 4 = forest
 rcl <- tribble(
   ~from, ~to,
   11, 1,   # open water
-  12, 1,   # perennial ice/snow (lumped with water; set to NA to drop)
+  12, 1,   # perennial ice/snow -> water (judgment call)
   21, 2, 22, 2, 23, 2, 24, 2,         # developed
-  31, 3,   # barren (judgment call; set to NA to drop)
+  31, 3,   # barren -> herbaceous (judgment call)
   41, 4, 42, 4, 43, 4,                # forest
   52, 3, 71, 3, 81, 3, 82, 3,         # shrub, grass, pasture, crops
-  90, 4,   # woody wetlands -> forest (judgment call)
-  95, 3    # emergent herbaceous wetlands -> vegetated
+  90, 1,   # woody wetlands -> water (judgment call)
+  95, 1    # emergent herbaceous wetlands -> water (judgment call)
 ) |> as.matrix()
 
 # ---- Load one AOP's annual NLCD as a 4-class stack ----------------------
@@ -635,7 +473,7 @@ smooth_classes <- function(cls, n = 3, k = 2, classes = 1:4) {
 }
 
 # ---- Years in current class ---------------------------------------------
-years_in_class <- function(cls) {
+get_years_in_class <- function(cls) {
   age <- ifel(is.na(cls[[1]]), NA, 1)
   for (i in 2:nlyr(cls)) {
     age <- ifel(cls[[i]] == cls[[i - 1]], age + 1, 1)
@@ -648,15 +486,15 @@ years_in_class <- function(cls) {
 process_aop <- function(files, rcl, n = 3, k = 2) {
   load_classes(files, rcl) |>
     smooth_classes(n = n, k = k) |>
-    years_in_class()
+    get_years_in_class()
 }
 
-files_stei <- sapply(1985:2025, \(nlcd_year) {
+files_cheq <- sapply(1985:2025, \(nlcd_year) {
     file.path(
       "/vsizip",
       "data/raw",
-      paste0("NLCD_", stei_uuid, ".zip"),
-      paste0("Annual_NLCD_LndCov_", nlcd_year, "_CU_C1V2_", stei_uuid, ".tiff")
+      paste0("NLCD_", cheq_uuid, ".zip"),
+      paste0("Annual_NLCD_LndCov_", nlcd_year, "_CU_C1V2_", cheq_uuid, ".tiff")
     )
   })
 files_tree <- sapply(1985:2025, \(nlcd_year) {
@@ -668,29 +506,29 @@ files_tree <- sapply(1985:2025, \(nlcd_year) {
     )
   })
 
-st_stei <- process_aop(files_stei, rcl, n = 3, k = 2)   # use n = 5, k = 3 for 3-of-5
+st_cheq <- process_aop(files_cheq, rcl, n = 3, k = 2)   # use n = 5, k = 3 for 3-of-5
 st_tree <- process_aop(files_tree, rcl, n = 3, k = 2)
 
 # ---- Domain -------------------------------------------------------------
-domain <- rbind(stei_aop, tree_aop) |>
-  project(st_stei) |>
+domain <- rbind(cheq_aop, tree_aop) |>
+  project(st_cheq) |>
   aggregate()
 
-state <- mosaic(st_stei, st_tree) |>
+years_in_class <- mosaic(st_cheq, st_tree) |>
   crop(domain) |>
   mask(domain)
 
-writeRaster(state, "data/processed/years_in_class.tif", overwrite = TRUE)
+writeRaster(years_in_class, "data/processed/years_in_class.tif", overwrite = TRUE)
 ```
 
 ## Build the raster
 
 ```{r}
-cls_lab <- c("Water", "Built", "Vegetated", "Forest")
+cls_lab <- c("Water", "Built", "Herbaceous", "Forest")
 bin_lab <- c("<20 yr", "20–40 yr", "40+ yr")
 
 # Age bins: 1 = ages 1-9, 2 = ages 10-39, 3 = ages 40+
-age_bin <- ifel(state$age < 20, 1, ifel(state$age < 40, 2, 3))
+age_bin <- ifel(years_in_class$age < 20, 1, ifel(years_in_class$age < 40, 2, 3))
 
 # Class varies slowest, so labels line up with the codes
 lv <- expand_grid(class = cls_lab, bin = bin_lab) |>
@@ -700,7 +538,7 @@ lv <- expand_grid(class = cls_lab, bin = bin_lab) |>
   as.data.frame()
 
 # Combined code 1..12: (class - 1) * 3 + bin
-cat_r <- (state$class - 1) * 3 + age_bin
+cat_r <- (years_in_class$class - 1) * 3 + age_bin
 levels(cat_r) <- lv
 names(cat_r) <- "class_age"
 
@@ -709,7 +547,7 @@ cat_cols <- c(
   "#a6cbe8", "#4f8fcc", "#1f3f7a",
   # Built
   "#f2a29b", "#d83a34", "#7a0019",
-  # Vegetated
+  # Herbaceous
   "#ecd27a", "#d99a2b", "#a85208",
   # Forest
   "#b5dca0", "#5aa75a", "#1c5f2c"
@@ -723,6 +561,13 @@ ratio <- 0.5   # y-unit length / x-unit length; smaller = wider, flatter tiles
 
 row_lab <- tibble(class = cls_lab, y = rev(seq_along(cls_lab)))
 col_lab <- tibble(bin = bin_lab, x = seq_along(bin_lab))
+
+legend_df <- expand_grid(class = cls_lab, bin = bin_lab) |>
+  mutate(
+    fill = unname(cat_cols),   # positional, so it doesn't depend on the names
+    x = match(bin, bin_lab),
+    y = length(cls_lab) + 1 - match(class, cls_lab)   # Water on top
+  )
 
 p_legend <- ggplot(legend_df, aes(x, y, fill = fill)) +
   geom_tile(width = 0.92, height = 0.8, color = "grey40", linewidth = 0.3) +
@@ -740,7 +585,8 @@ p_legend <- ggplot(legend_df, aes(x, y, fill = fill)) +
   theme_void() +
   theme(
     panel.background = element_rect(color = "white"),
-    plot.margin = margin(4, 8, 18, 70))   # top, right, bottom, left (pt)
+    plot.margin = margin(4, 8, 18, 100)   # top, right, bottom, left (pt)
+  )
 
 p_legend
 ```
