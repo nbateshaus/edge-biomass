@@ -68,7 +68,20 @@ forestgeo_sites <- tribble(
   terra::vect()
 ```
 
-## NEON
+## NEON Region Domains
+
+```{r}
+neon_domains_all <- terra::vect(file.path(
+  "/vsizip",
+  "data/raw",
+  "NEONDomains_2024.zip",
+  "NEONDomains_2024",
+  "NEON_Domains.shp"
+)) |>
+  terra::makeValid()
+```
+
+## NEON AOP Domains
 
 All the NEON AOPs, and just those in in USFS Region 9
 (Northeast).
@@ -94,29 +107,32 @@ neon_aops <- neon_aops_all |>
 ## Forest Service Region 9
 
 ```{r fsr9}
-fsr9_states <- tibble(region = c(
-  "minnesota",
-  "iowa",
-  "missouri",
-  "wisconsin",
-  "illinois",
-  "michigan",
-  "indiana",
-  "ohio",
-  "west virginia",
-  "pennsylvania",
-  "new york",
-  "vermont",
-  "maine",
-  "new hampshire",
-  "massachusetts",
-  "rhode island",
-  "connecticut",
-  "new jersey",
-  "delaware",
-  "maryland"
-))
-fsr9_states$fsr9 = "r9"
+fsr9_states <- tibble(
+  region = c(
+    "minnesota",
+    "iowa",
+    "missouri",
+    "wisconsin",
+    "illinois",
+    "michigan",
+    "indiana",
+    "ohio",
+    "west virginia",
+    "pennsylvania",
+    "new york",
+    "vermont",
+    "maine",
+    "new hampshire",
+    "massachusetts",
+    "rhode island",
+    "connecticut",
+    "new jersey",
+    "delaware",
+    "maryland"
+  ),
+  fsr9 = "r9"
+)
+
 fsr9_states_map <- map_data("state") |>
   left_join(fsr9_states) |>
   mutate(fsr9 = coalesce(fsr9, "other"))
@@ -125,9 +141,13 @@ fsr9_states_vect <- fsr9_states_map |>
   filter(fsr9 == "r9") |>
   sf::st_as_sf(coords = c("long", "lat"), crs = "epsg:4326") |>
   group_by(group) |>
+  arrange(order) |>
   summarize(geometry = sf::st_combine(geometry)) |>
   sf::st_cast("POLYGON") |>
-  terra::vect()
+  terra::vect() |>
+  terra::makeValid()
+
+fsr9_states_union <- terra::aggregate(fsr9_states_vect)
 
 # Countries adjacent to FSR9, for map drawing
 fsr9_countries_map <- map_data("world", c("canada", "mexico"))
@@ -145,8 +165,8 @@ neon_aop_labels <- neon_aops |>
   as.data.frame(geom = "XY") |>
   mutate(
     label = case_when(
-      flightbxID == "D05_CHEQ_R2_P1_v2" ~ "STEI (CHEQ)",
-      flightbxID == "D05_STEI_TREE_R1_P1_v2" ~ "STEI (TREE)",
+      flightbxID == "D05_CHEQ_R2_P1_v2" ~ "STEI",
+      flightbxID == "D05_STEI_TREE_R1_P1_v2" ~ "TREE",
       TRUE ~ siteID
     ),
     label_x = case_when(
@@ -197,13 +217,26 @@ ggplot() +
     show.legend = FALSE
   ) +
   
+  # NEON Regional Domains
+  geom_spatvector(
+    data = neon_domains_all |>
+      filter(domainName %in% c(
+        "Northeast",
+        "Mid Atlantic",
+        "Great Lakes"
+      )) |>
+      terra::crop(fsr9_states_union),
+    mapping = aes(fill = domainName),
+    alpha = 0.5
+  ) +
+  
   # NEON AOPs, color by whether they are used for field sites
   geom_spatvector(
     data = neon_aops |>
       terra::centroids() |>
       terra::intersect(fsr9_states_vect) |>
       filter(!(flightbxID %in% c("D01_HARV_C1_P1_v1", "D02_SERC_R1_P1_v1", "D05_STEI_TREE_R1_P1_v2"))),
-    mapping = aes(fill = "Other NEON AOP"),
+    mapping = aes(fill = "NEON / Biomass"),
     shape = 21,
     color = "black",
     size = 6
@@ -212,7 +245,7 @@ ggplot() +
     data = neon_aops |>
       terra::centroids() |>
       filter(flightbxID %in% c("D01_HARV_C1_P1_v1", "D02_SERC_R1_P1_v1", "D05_STEI_TREE_R1_P1_v2")),
-    mapping = aes(fill = "NEON AOP Field Site"),
+    mapping = aes(fill = "NEON / Field Study"),
     shape = 24,
     color = "black",
     size = 6
@@ -244,7 +277,7 @@ ggplot() +
   # area
   geom_point(
     data = tibble(lat = 0, lon = 0),
-    aes(x = lat, y = lon, fill = "Study Area"),
+    aes(x = lat, y = lon, fill = "USFS Region 9"),
     shape = 22,
     color = "black",
     size = 8
@@ -254,20 +287,22 @@ ggplot() +
   scale_fill_manual(
     name = NULL,
     values = c(
-      "r9" = "forestgreen",
+      "r9" = "gray75",
       "other" = "white",
-      "NEON AOP Field Site" = "cyan",
-      "Other NEON AOP" = "orange",
-      "Study Area" = "forestgreen",
-      "ForestGEO / NEON Site" = "yellow",
-      "Other ForestGEO Site" = "orange"
+      "NEON / Field Study" = "cyan",
+      "NEON / Biomass" = "orange",
+      "USFS Region 9" = "gray75",
+      "Northeast" = "red3",
+      "Mid Atlantic" = "purple3",
+      "Great Lakes" = "green3"
     ),
     breaks = c(
-      "NEON AOP Field Site",
-      "Other NEON AOP",
-      "ForestGEO / NEON Site",
-      "Other ForestGEO Site",
-      "Study Area"
+      "NEON / Field Study",
+      "Great Lakes",
+      "NEON / Biomass",
+      "Northeast",
+      "USFS Region 9",
+      "Mid Atlantic"
     ),
     guide = guide_legend(nrow = 3, byrow = TRUE)
   ) +
@@ -297,6 +332,7 @@ ggplot() +
     legend.background = element_rect(fill = "white", color = "black"),
     legend.text = element_text(size = 10)
   ) +
+#  theme(legend.position = "none") +
   xlab(NULL) +
   ylab(NULL)
 ```
