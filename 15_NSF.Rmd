@@ -12,6 +12,7 @@ library(tidyterra)
 library(sf)
 library(sfheaders)
 library(ggspatial)
+library(ggpattern)
 library(patchwork)
 library(gdalUtilities) # ogr2ogr
 library(maptiles) # for basemap
@@ -22,9 +23,7 @@ library(maptiles) # for basemap
 ## States
 
 ```{r state_outlines}
-state_outlines <- map_data("state", region = c(
-    "Connecticut", "Massachusetts", "Rhode Island", "New Hampshire", "Vermont"
-  )) |>
+state_outlines <- map_data("state") |>
   sfheaders::sf_polygon(
     obj = _,
     x = "long",
@@ -32,7 +31,8 @@ state_outlines <- map_data("state", region = c(
     polygon_id = "group"
   ) |>
   `st_crs<-`(sf::st_crs("epsg:4326")) |>
-  terra::vect()
+  terra::vect() |>
+  terra::makeValid()
 ```
 
 ## ForestGEO
@@ -212,8 +212,9 @@ ggplot() +
   # US States, fill color by whether they are part of Region 9
   geom_polygon(
     data = fsr9_states_map,
-    mapping = aes(long, lat, group = group, fill = fsr9),
+    mapping = aes(long, lat, group = group),
     color = "black",
+    fill = "white",
     show.legend = FALSE
   ) +
   
@@ -225,9 +226,19 @@ ggplot() +
         "Mid Atlantic",
         "Great Lakes"
       )) |>
-      terra::crop(fsr9_states_union),
-    mapping = aes(fill = domainName),
-    alpha = 0.5
+      terra::crop(terra::aggregate(state_outlines)),
+    mapping = aes(fill = domainName)
+  ) +
+  
+  geom_polygon_pattern(
+    data = fsr9_states_map |>
+      filter(fsr9 == "r9"),
+    mapping = aes(long, lat, group = group, fill = "USFS Region 9"),
+    pattern = "circle",
+    pattern_spacing = 0.025,
+#    pattern_density = 0.75,
+    color = "black",
+    pattern_fill = "black"
   ) +
   
   # NEON AOPs, color by whether they are used for field sites
@@ -248,7 +259,7 @@ ggplot() +
     mapping = aes(fill = "NEON / Field Study"),
     shape = 24,
     color = "black",
-    size = 6
+    size = 5
   ) +
   
   # Leader lines for the three crowded Wisconsin labels
@@ -260,7 +271,7 @@ ggplot() +
       )),
     mapping = aes(x = x, y = y, xend = label_x, yend = label_y),
     color = "black",
-    linewidth = 0.3
+    linewidth = 0.5
   ) +
   geom_label(
     data = neon_aop_labels,
@@ -269,31 +280,20 @@ ggplot() +
     color = "black",
     label.padding = unit(0.12, "lines"),
     linewidth = 0.15,
-    size = 3,
+    size = 4,
     show.legend = FALSE
-  ) +
-  
-  # A point outside the drawn area to show the color of the study
-  # area
-  geom_point(
-    data = tibble(lat = 0, lon = 0),
-    aes(x = lat, y = lon, fill = "USFS Region 9"),
-    shape = 22,
-    color = "black",
-    size = 8
   ) +
   
   # Configuration & Tuning
   scale_fill_manual(
     name = NULL,
     values = c(
-      "r9" = "gray75",
       "other" = "white",
       "NEON / Field Study" = "cyan",
-      "NEON / Biomass" = "orange",
-      "USFS Region 9" = "gray75",
+      "NEON / Biomass" = "yellow",
+      "USFS Region 9" = "transparent",
       "Northeast" = "red3",
-      "Mid Atlantic" = "purple3",
+      "Mid Atlantic" = "goldenrod2",
       "Great Lakes" = "green3"
     ),
     breaks = c(
@@ -308,7 +308,7 @@ ggplot() +
   ) +
   annotation_scale(
     location = "br",
-    pad_x = unit(0.15, "cm"),
+    pad_x = unit(0.1, "cm"),
     pad_y = unit(0.1, "cm"),
     width_hint = 0.175,
     style = "bar"
@@ -317,7 +317,7 @@ ggplot() +
     which_north = "true",
     location = "br",
     width = unit(0.75, "cm"),
-    pad_x = unit(-0.15, "cm"),
+    pad_x = unit(-0.1, "cm"),
     pad_y = unit(0.5, "cm"),
     style = north_arrow_minimal
   ) +
@@ -328,7 +328,7 @@ ggplot() +
   theme(
     legend.position = "inside",
     legend.justification = c(0.5, 1),
-    legend.position.inside = c(0.623, 1),
+    legend.position.inside = c(0.645, 0.99),
     legend.background = element_rect(fill = "white", color = "black"),
     legend.text = element_text(size = 10)
   ) +
