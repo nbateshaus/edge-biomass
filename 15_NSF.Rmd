@@ -1,0 +1,725 @@
+---
+title: "15_NSF"
+output: html_document
+---
+
+# Setup
+
+```{r setup}
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(terra)
+  library(tidyterra)
+  library(sf)
+  library(sfheaders)
+  library(ggspatial)
+  library(ggpattern)
+  library(patchwork)
+  library(gdalUtilities) # ogr2ogr
+  library(maptiles) # for basemap
+})
+```
+
+# Layers
+
+## States
+
+```{r state_outlines}
+state_outlines <- map_data("state") |>
+  sfheaders::sf_polygon(
+    obj = _,
+    x = "long",
+    y = "lat",
+    polygon_id = "group"
+  ) |>
+  `st_crs<-`(sf::st_crs("epsg:4326")) |>
+  terra::vect() |>
+  terra::makeValid()
+```
+
+## ForestGEO
+
+Data manually transcribed from https://forestgeo.si.edu/sites/north-america
+
+```{r forestgeo_sites}
+forestgeo_sites <- tribble(
+  ~name, ~lat, ~lon,
+  "Andrews", 46.26, -122.18,
+  "Grand Teton", 43.7181, -110.7578,
+  "Harvard Forest", 42.5388, -72.1755,
+  "Ichauway", 21.269, -84.478,
+  "Indian Cave", 40.247, -95.537,
+  "Itasca State Park (ISP)", 47.2397, -95.2075,
+  "Lilly Dickey Woods", 39.2359, -86.2181,
+  "Michigan Big Woods", 42.4667, -84,
+  "Niobara", 42.78, -100.021,
+  "Ordway Swisher", 29.69101, -81.993,
+  "Paint Rock", 34.772, -86.306,
+  "Smithsonian Conservation Biology Institute", 38.8935, -78.1454,
+  "Smithsonian Environmental Research Center", 38.8891, -76.5594,
+  "Trelease Woods", 40.1297, -88.1437,
+  "Tyson Research Center", 38.5178, -90.5575,
+  "UNDERC (University of Notre Dame Environmental Research Center)", 46.233955, -89.535041,
+  "University of California, Santa Cruz Forest Ecology Research Site (UCSC-FERP)", 37.0124, -122.075,
+  "University of Maryland, Baltimore County (UMBC)", 39.2549, -76.7081,
+  "Utah Forest Dynamics Plot (UFDP)", 37.6615, -112.8525,
+  "Wabikon", 45.5546, -88.7945,
+  "Wind River (WFDP)", 45.8197, -121.9558,
+  "Yosemite", 37.7662, -119.819
+) |>
+  terra::vect()
+```
+
+## NEON Region Domains
+
+```{r}
+neon_domains_all <- terra::vect(file.path(
+  "/vsizip",
+  "data/raw",
+  "NEONDomains_2024.zip",
+  "NEONDomains_2024",
+  "NEON_Domains.shp"
+)) |>
+  terra::makeValid()
+```
+
+## NEON AOP Domains
+
+All the NEON AOPs, and just those in in USFS Region 9
+(Northeast).
+
+```{r neon_aops}
+neon_aops_all <- terra::vect(file.path(
+  "/vsizip",
+  "data/raw",
+  "NEON_AOP_flightBoxes_0.zip",
+  "AOP_flightBoxes",
+  "AOP_flightboxesAllSites.shp"
+))
+
+neon_aops <- neon_aops_all |>
+  filter(
+#    siteType == "Core",
+    sampleType == "Terrestrial",
+    priority == 1
+  )
+# 21 of those
+```
+
+## Forest Service Region 9
+
+```{r fsr9}
+fsr9_states <- tibble(
+  region = c(
+    "minnesota",
+    "iowa",
+    "missouri",
+    "wisconsin",
+    "illinois",
+    "michigan",
+    "indiana",
+    "ohio",
+    "west virginia",
+    "pennsylvania",
+    "new york",
+    "vermont",
+    "maine",
+    "new hampshire",
+    "massachusetts",
+    "rhode island",
+    "connecticut",
+    "new jersey",
+    "delaware",
+    "maryland"
+  ),
+  fsr9 = "r9"
+)
+
+fsr9_states_map <- map_data("state") |>
+  left_join(fsr9_states) |>
+  mutate(fsr9 = coalesce(fsr9, "other"))
+
+fsr9_states_vect <- fsr9_states_map |>
+  filter(fsr9 == "r9") |>
+  sf::st_as_sf(coords = c("long", "lat"), crs = "epsg:4326") |>
+  group_by(group) |>
+  arrange(order) |>
+  summarize(geometry = sf::st_combine(geometry)) |>
+  sf::st_cast("POLYGON") |>
+  terra::vect() |>
+  terra::makeValid()
+
+fsr9_states_union <- terra::aggregate(fsr9_states_vect)
+
+# Countries adjacent to FSR9, for map drawing
+fsr9_countries_map <- map_data("world", c("canada", "mexico"))
+```
+
+# Figure 1: Study Area
+
+```{r study_area}
+fsr9_xlim <- c(-96, -68)
+fsr9_ylim <- c(36.5, 49)
+
+neon_aop_labels <- neon_aops |>
+  terra::centroids() |>
+  terra::intersect(fsr9_states_vect) |>
+  as.data.frame(geom = "XY") |>
+  mutate(
+    label = case_when(
+      flightbxID == "D05_CHEQ_R2_P1_v2" ~ "STEI",
+      flightbxID == "D05_STEI_TREE_R1_P1_v2" ~ "TREE",
+      TRUE ~ siteID
+    ),
+    label_x = case_when(
+      flightbxID == "D05_UNDE_C1_P1_v1" ~ -88.5,
+      flightbxID == "D05_CHEQ_R2_P1_v2" ~ -90.9,
+#      flightbxID == "D05_STEI_TREE_R1_P1_v2" ~ -88.8,
+      TRUE ~ x - 0.5
+    ),
+    label_y = case_when(
+      flightbxID == "D05_UNDE_C1_P1_v1" ~ 46.6,
+      flightbxID == "D05_CHEQ_R2_P1_v2" ~ 45.85,
+#      flightbxID == "D05_STEI_TREE_R1_P1_v2" ~ 45.2,
+      TRUE ~ y
+    ),
+#    label_hjust = if_else(
+#      flightbxID %in% c("D05_UNDE_C1_P1_v1", "D05_STEI_TREE_R1_P1_v2"),
+#      0, 1
+#    )
+    label_hjust = 1
+  )
+
+fig <- ggplot() +
+  # A Big Blue Square for water, visible through the gaps in the map
+  geom_rect(
+    data = tibble(
+      xmin = fsr9_xlim[1] - 10,
+      xmax = fsr9_xlim[2] + 10,
+      ymin = fsr9_ylim[1] - 10,
+      ymax = fsr9_ylim[2] + 10
+    ),
+    aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax),
+    fill = "lightblue"
+  ) +
+  
+  # Canada is visible on the map; draw it in.
+  geom_polygon(
+    data = fsr9_countries_map,
+    mapping = aes(long, lat, group = group),
+    color = "black",
+    fill = "white",
+    show.legend = FALSE
+  ) +
+  
+  # US States, fill color by whether they are part of Region 9
+  geom_polygon(
+    data = fsr9_states_map,
+    mapping = aes(long, lat, group = group),
+    color = "black",
+    fill = "white",
+    show.legend = FALSE
+  ) +
+  
+  # NEON Regional Domains
+  geom_spatvector(
+    data = neon_domains_all |>
+      filter(domainName %in% c(
+        "Northeast",
+        "Mid Atlantic",
+        "Great Lakes"
+      )) |>
+      terra::crop(terra::aggregate(state_outlines)),
+    mapping = aes(fill = domainName)
+  ) +
+  
+  geom_polygon_pattern(
+    data = fsr9_states_map |>
+      filter(fsr9 == "r9"),
+    mapping = aes(long, lat, group = group, fill = "USFS Region 9"),
+    pattern = "circle",
+    pattern_spacing = 0.025,
+#    pattern_density = 0.75,
+    color = "black",
+    pattern_fill = "black"
+  ) +
+  
+  # NEON AOPs, color by whether they are used for field sites
+#  geom_spatvector(
+#    data = neon_aops |>
+#      terra::centroids() |>
+#      terra::intersect(fsr9_states_vect) |>
+#      filter(!(flightbxID %in% c("D01_HARV_C1_P1_v1", "D02_SERC_R1_P1_v1", "D05_STEI_TREE_R1_P1_v2"))),
+#    mapping = aes(fill = "NEON / Biomass"),
+#    shape = 21,
+#    color = "black",
+#    size = 6
+#  ) +
+  geom_spatvector(
+    data = neon_aops |>
+      terra::centroids() |>
+      filter(flightbxID %in% c("D01_HARV_C1_P1_v1", "D02_SERC_R1_P1_v1", "D05_STEI_TREE_R1_P1_v2")),
+    mapping = aes(fill = "NEON Field Site"),
+    shape = 24,
+    color = "black",
+    size = 5
+  ) +
+  
+#  # Leader lines for the three crowded Wisconsin labels
+#  geom_segment(
+#    data = neon_aop_labels |>
+#      filter(flightbxID %in% c(
+#        "D05_UNDE_C1_P1_v1", "D05_CHEQ_R2_P1_v2",
+#        "D05_STEI_TREE_R1_P1_v2"
+#      )),
+#    mapping = aes(x = x, y = y, xend = label_x, yend = label_y),
+#    color = "black",
+#    linewidth = 0.5
+#  ) +
+  geom_label(
+    data = neon_aop_labels |>
+      filter(flightbxID %in% c("D01_HARV_C1_P1_v1", "D02_SERC_R1_P1_v1", "D05_STEI_TREE_R1_P1_v2")),
+    mapping = aes(x = label_x, y = label_y, label = label, hjust = label_hjust),
+    fill = "white",
+    color = "black",
+    label.padding = unit(0.12, "lines"),
+    linewidth = 0.15,
+    size = 4,
+    show.legend = FALSE
+  ) +
+  
+  # Configuration & Tuning
+  scale_fill_manual(
+    name = NULL,
+    values = c(
+      "other" = "white",
+      "NEON Field Site" = "cyan",
+      "NEON / Biomass" = "yellow",
+      "USFS Region 9" = "transparent",
+      "Northeast" = "red3",
+      "Mid Atlantic" = "goldenrod2",
+      "Great Lakes" = "green3"
+    ),
+    breaks = c(
+      "Great Lakes",
+      "NEON Field Site",
+      "Northeast",
+      "USFS Region 9",
+      "NEON / Biomass",
+      "Mid Atlantic"
+    ),
+    guide = guide_legend(nrow = 3, byrow = TRUE)
+  ) +
+  annotation_scale(
+    location = "br",
+    pad_x = unit(0.1, "cm"),
+    pad_y = unit(0.1, "cm"),
+    height = unit(0.5, "cm"),
+    text_cex = 1.5,
+    text_face = "bold",
+    width_hint = 0.175,
+    style = "bar"
+  ) +
+  annotation_north_arrow(
+    which_north = "true",
+    location = "br",
+    height = unit(2, "cm"),
+    width = unit(0.75, "cm"),
+    pad_x = unit(-0, "cm"),
+    pad_y = unit(1, "cm"),
+    style = north_arrow_minimal(
+      line_width = 3,
+    text_face = "bold",
+      text_size = 16
+    ),
+  ) +
+  coord_sf(crs = 4326, xlim = fsr9_xlim, ylim = fsr9_ylim) +
+  scale_x_continuous(breaks = c()) +
+  scale_y_continuous(breaks = c()) +
+  theme_bw() +
+  theme(
+    legend.position = "inside",
+    legend.justification = c(0.5, 1),
+    legend.position.inside = c(0.62, 0.99),
+    legend.background = element_rect(fill = "white", color = "black"),
+    legend.text = element_text(size = 10)
+  ) +
+#  theme(legend.position = "none") +
+  xlab(NULL) +
+  ylab(NULL)
+
+ggsave("usfs_r9_forestgeo_neon.png", fig, width = 6, height = 7/2, units = "in", dpi = 300)
+knitr::include_graphics("usfs_r9_forestgeo_neon.png")
+
+```
+
+```{r save study_area, eval = FALSE}
+```
+
+# Number of 10x10 plots
+
+I want the width and height of NEON AOPs in meters.
+
+```{r}
+# Function to calculate length and width in meters
+add_rect_dims <- function(v) {
+  g <- as.data.frame(geom(v))
+  
+  # For each polygon, measure adjacent edges using geodesic distance
+  dims <- g %>%
+    group_by(geom) %>%
+    group_modify(~ {
+      # Vertices 1:4 to 2:5 represent the 4 boundary segments
+      p_from <- vect(as.matrix(.x[1:4, c("x", "y")]), crs = crs(v))
+      p_to   <- vect(as.matrix(.x[2:5, c("x", "y")]), crs = crs(v))
+      
+      # Pairwise distance in meters
+      d <- distance(p_from, p_to, pairwise = TRUE)
+      
+      # d[1], d[3] are opposing sides; d[2], d[4] are opposing sides
+      side_1 <- mean(c(d[1], d[3]))
+      side_2 <- mean(c(d[2], d[4]))
+      
+      tibble::tibble(
+        length_m = max(side_1, side_2),
+        width_m  = min(side_1, side_2)
+      )
+    }) %>%
+    ungroup()
+  
+  # Bind dimensions back to the SpatVector using tidyterra::mutate
+  v %>%
+    mutate(
+      length_m = dims$length_m,
+      width_m  = dims$width_m
+    )
+}
+
+# Example usage:
+# domains is your SpatVector in EPSG:4326
+neon_aops_with_dimensions <- add_rect_dims(neon_aops)
+```
+
+```{r}
+neon_aops_with_dimensions |>
+  filter(flightbxID %in% c("D01_HARV_C1_P1_v1", "D02_SERC_R1_P1_v1", "D05_STEI_TREE_R1_P1_v2")) |>
+  as.data.frame() |>
+  mutate(
+    length_patches = floor(length_m / 640),
+    width_patches = floor(width_m / 640),
+    num_patches = length_patches * width_patches,
+    num_pixels = floor(length_m / 10) * floor(width_m / 10)
+  ) |>
+  select(siteID, flightbxID, length_m, width_m, num_pixels) |>
+  summarize(num_pixels = sum(num_pixels))
+```
+
+```{r}
+neon_aops_with_dimensions |>
+  terra::intersect(fsr9_states_vect) |>
+  filter(!(flightbxID %in% c("D01_HARV_C1_P1_v1", "D02_SERC_R1_P1_v1", "D05_STEI_TREE_R1_P1_v2"))) |>
+  as.data.frame() |>
+  mutate(
+    length_patches = floor(length_m / 640),
+    width_patches = floor(width_m / 640),
+    num_patches = length_patches * width_patches,
+    num_pixels = floor(length_m / 10) * floor(width_m / 10)
+  )  |>
+  select(siteID, flightbxID, length_m, width_m, num_pixels) |>
+  summarize(
+    num_pixels = sum(num_pixels)
+  )
+
+```
+
+# Edge Age
+
+## CHEQ & TREE
+
+These are actually both TREE; the western one is TREE P1/CHEQ, and the
+eastern one is TREE P2. I've been thinking of P1 as CHEQ and
+P2 as TREE, so i'm'a continue with that.
+
+```{r cheq_aop}
+# CHEQ is the western one, 
+cheq_aop <- neon_aops_all |> filter(flightbxID == "D05_STEI_TREE_R1_P1_v2")
+cheq_uuid <- "aef5f691-4754-419b-8df9-96e7f8f7f3c6"
+cheq_nlcd <- terra::rast(
+  sapply(1985:2025, \(nlcd_year) {
+    file.path(
+      "/vsizip",
+      "data/raw",
+      paste0("NLCD_", cheq_uuid, ".zip"),
+      paste0("Annual_NLCD_LndCov_", nlcd_year, "_CU_C1V2_", cheq_uuid, ".tiff")
+    )
+  })
+)
+```
+
+
+```{r tree_aop}
+# TREE is the eastern one
+tree_aop <- neon_aops_all |> filter(flightbxID == "D05_STEI_TREE_R1_P2_v2")
+tree_uuid <- "eef23dc0-16fe-49b7-90ec-c88e393396a4"
+tree_nlcd <- terra::rast(
+  sapply(1985:2025, \(nlcd_year) {
+    file.path(
+      "/vsizip",
+      "data/raw",
+      paste0("NLCD_", tree_uuid, ".zip"),
+      paste0("Annual_NLCD_LndCov_", nlcd_year, "_CU_C1V2_", tree_uuid, ".tiff")
+    )
+  })
+)
+```
+
+## Reclassify NLCD
+
+
+
+```{r years_in_class}
+# ---- Class definitions --------------------------------------------------
+# 1 = water, 2 = built, 3 = herbaceous, 4 = forest
+rcl <- tribble(
+  ~from, ~to,
+  11, 1,   # open water
+  12, 1,   # perennial ice/snow -> water (judgment call)
+  21, 2, 22, 2, 23, 2, 24, 2,         # developed
+  31, 3,   # barren -> herbaceous (judgment call)
+  41, 4, 42, 4, 43, 4,                # forest
+  52, 3, 71, 3, 81, 3, 82, 3,         # shrub, grass, pasture, crops
+  90, 4,   # woody wetlands -> forest (judgment call)
+  95, 1    # emergent herbaceous wetlands -> water (judgment call)
+) |> as.matrix()
+
+# ---- Load one AOP's annual NLCD as a 4-class stack ----------------------
+load_classes <- function(files, rcl) {
+  yrs   <- str_extract(basename(files), "(19|20)\\d{2}") |> as.integer()
+  files <- files[order(yrs)]
+  r <- rast(files)
+  names(r) <- sort(yrs)
+  classify(r, rcl, others = NA)
+}
+
+# ---- Multi-class k-of-n temporal filter ---------------------------------
+# A pixel switches to class C in year t only if C occurs in >= k years of
+# the n-year window centered on t. Otherwise it keeps its previous class.
+# Requires k > n/2 so at most one class can qualify.
+smooth_classes <- function(cls, n = 3, k = 2, classes = 1:4) {
+  stopifnot(k > n / 2)
+  nl <- nlyr(cls)
+  h  <- n %/% 2
+  out <- cls
+
+  for (i in seq_len(nl)) {
+    win  <- cls[[max(1, i - h):min(nl, i + h)]]    # truncated at the ends
+    new  <- if (i == 1) cls[[1]] else out[[i - 1]]  # default: stay put
+    for (cl in classes) {
+      cnt <- sum(win == cl, na.rm = TRUE)
+      new <- ifel(cnt >= k, cl, new)
+    }
+    out[[i]] <- new
+  }
+  out
+}
+
+# ---- Years in current class ---------------------------------------------
+get_years_in_class <- function(cls) {
+  age <- ifel(is.na(cls[[1]]), NA, 1)
+  for (i in 2:nlyr(cls)) {
+    age <- ifel(cls[[i]] == cls[[i - 1]], age + 1, 1)
+  }
+  out <- c(age, cls[[nlyr(cls)]])
+  names(out) <- c("age", "class")
+  out
+}
+
+process_aop <- function(files, rcl, n = 3, k = 2) {
+  load_classes(files, rcl) |>
+    smooth_classes(n = n, k = k) |>
+    get_years_in_class()
+}
+
+files_cheq <- sapply(1985:2025, \(nlcd_year) {
+    file.path(
+      "/vsizip",
+      "data/raw",
+      paste0("NLCD_", cheq_uuid, ".zip"),
+      paste0("Annual_NLCD_LndCov_", nlcd_year, "_CU_C1V2_", cheq_uuid, ".tiff")
+    )
+  })
+files_tree <- sapply(1985:2025, \(nlcd_year) {
+    file.path(
+      "/vsizip",
+      "data/raw",
+      paste0("NLCD_", tree_uuid, ".zip"),
+      paste0("Annual_NLCD_LndCov_", nlcd_year, "_CU_C1V2_", tree_uuid, ".tiff")
+    )
+  })
+
+st_cheq <- process_aop(files_cheq, rcl, n = 3, k = 2)   # use n = 5, k = 3 for 3-of-5
+st_tree <- process_aop(files_tree, rcl, n = 3, k = 2)
+
+# ---- Domain -------------------------------------------------------------
+domain <- rbind(cheq_aop, tree_aop) |>
+  project(st_cheq) |>
+  aggregate()
+
+years_in_class <- mosaic(st_cheq, st_tree) |>
+  crop(domain) |>
+  mask(domain)
+
+writeRaster(years_in_class, "data/processed/years_in_class.tif", overwrite = TRUE)
+```
+
+## Build the raster
+
+```{r cat_r}
+cls_lab <- c("Water", "Built", "Herbaceous", "Forest")
+bin_lab <- c("<20 yr", "20–40 yr", "40+ yr")
+
+# Age bins: 1 = ages 1-9, 2 = ages 10-39, 3 = ages 40+
+age_bin <- ifel(years_in_class$age < 20, 1, ifel(years_in_class$age < 40, 2, 3))
+
+# Class varies slowest, so labels line up with the codes
+lv <- expand_grid(class = cls_lab, bin = bin_lab) |>
+  mutate(id = row_number(), label = paste(class, bin)) |>
+  select(id, label) |>
+  rename(class_age = label) |>
+  as.data.frame()
+
+# Combined code 1..12: (class - 1) * 3 + bin
+cat_r <- (years_in_class$class - 1) * 3 + age_bin
+levels(cat_r) <- lv
+names(cat_r) <- "class_age"
+
+cat_cols <- c(
+  # Water
+  "#a6cbe8", "#4f8fcc", "#1f3f7a",
+  # Built
+  "#f2a29b", "#d83a34", "#7a0019",
+  # Herbaceous
+  "#ecd27a", "#d99a2b", "#a85208",
+  # Forest
+  "#b5dca0", "#5aa75a", "#1c5f2c"
+) |> set_names(lv$class_age)
+```
+
+```{r p_legend}
+gap_x <- 0.10   # row labels to first tile column (x-units)
+gap_y <- 0.25   # tile bottom to column labels (y-units)
+ratio <- 0.5   # y-unit length / x-unit length; smaller = wider, flatter tiles
+
+row_lab <- tibble(class = cls_lab, y = rev(seq_along(cls_lab)))
+col_lab <- tibble(bin = bin_lab, x = seq_along(bin_lab))
+
+legend_df <- expand_grid(class = cls_lab, bin = bin_lab) |>
+  mutate(
+    fill = unname(cat_cols),   # positional, so it doesn't depend on the names
+    x = match(bin, bin_lab),
+    y = length(cls_lab) + 1 - match(class, cls_lab)   # Water on top
+  )
+
+p_legend <- ggplot(legend_df, aes(x, y, fill = fill)) +
+  geom_tile(width = 0.92, height = 0.8, color = "grey40", linewidth = 0.3) +
+  # Row labels: right-aligned, `gap_x` left of the first tile column
+  geom_text(data = row_lab,
+            aes(x = 0.54 - gap_x, y = y, label = class),
+            inherit.aes = FALSE, hjust = 1, size = 2.7) +
+  # Column labels: centered below each column
+  geom_text(data = col_lab,
+            aes(x = x, y = 0.6 - gap_y, label = bin),
+            inherit.aes = FALSE, vjust = 1, size = 2.7) +
+  scale_fill_identity() +
+  # Include the row-label width in the panel instead of reserving a wide margin.
+  coord_fixed(ratio = ratio, xlim = c(-0.86, 3.46), ylim = c(0, 4.45),
+              expand = FALSE, clip = "off") +
+  theme_void() +
+  theme(
+    panel.background = element_rect(fill = "white", color = NA),
+    plot.background = element_rect(fill = "white", color = NA),
+    plot.margin = margin(4, 4, 4, 4)
+  )
+
+p_legend
+```
+
+```{r save p_legend, eval = FALSE}
+ggsave("years_in_class_categorical_legend.png", p_legend,
+       width = 8, height = 6)
+```
+
+```{r p_cat}
+p_cat <- ggplot() +
+  geom_spatraster(data = cat_r, aes(fill = class_age), maxcell = Inf) +
+  scale_fill_manual(
+    name = NULL,
+    values = cat_cols,
+    breaks = lv$class_age,
+    drop = FALSE,
+    na.value = "transparent",
+    guide = "none"
+  ) +
+  geom_spatvector(data = domain, fill = NA, color = "black", linewidth = 0.4) +
+  annotation_scale(
+    location = "br",
+    pad_x = unit(0.1, "cm"),
+    pad_y = unit(0.1, "cm"),
+    height = unit(0.5, "cm"),
+    text_cex = 1.5,
+    text_face = "bold",
+    width_hint = 0.3,
+    style = "bar",
+    text_col = "white"
+  ) +
+  annotation_north_arrow(
+    which_north = "true",
+    location = "br",
+    height = unit(2, "cm"),
+    width = unit(0.75, "cm"),
+    pad_x = unit(-0, "cm"),
+    pad_y = unit(1, "cm"),
+    style = north_arrow_minimal(
+      line_width = 3,
+      text_size = 16,
+    text_face = "bold",
+      line_col = "white",
+      fill = "white",
+      text_col = "white"
+    ),
+  ) +
+  scale_x_continuous(breaks = NULL) +
+  scale_y_continuous(breaks = NULL) +
+  coord_sf(
+    crs = crs("epsg:4326"),
+    xlim = c(-89.61, -89.48),
+    ylim = c(45.5, 45.55)
+  ) +
+#  labs(title = "Years in current land-cover class, Treehaven (detail)") +
+  theme_minimal()
+p_cat
+```
+
+## Combine Raster + Legend
+
+```{r final_cat}
+# Inset positions are fractions of the map panel (left, bottom, right, top).
+final_cat <- p_cat +
+  inset_element(
+    p_legend,
+    left = 0.0,
+    bottom = -0.04,
+    right = 0.363,
+    top = 0.3725,
+    align_to = "panel"
+  )
+
+final_cat
+```
+
+```{r save final_cat, eval = FALSE}
+
+ggsave("years_in_class_categorical.png", final_cat,
+       width = 6, height = 7/2, units = "in", dpi = 300)
+
+```
